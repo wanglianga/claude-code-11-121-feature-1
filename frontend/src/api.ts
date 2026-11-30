@@ -1,6 +1,9 @@
 import type {
   Attendance,
   CheckInResult,
+  Credit,
+  Eligibility,
+  Exchange,
   Order,
   PaymentReceipt,
   Performance,
@@ -76,8 +79,39 @@ export const api = {
   findByIdempotency: (key: string) =>
     request<PaymentReceipt>(`/payments/idempotency/${encodeURIComponent(key)}`),
   listRefunds: () => request<any[]>("/payments/refunds"),
-  processRefund: (id: number) =>
-    request<any>(`/payments/refunds/${id}/process`, { method: "POST" }),
+  processRefund: (id: number, simulateFail = false) =>
+    request<any>(`/payments/refunds/${id}/process`, {
+      method: "POST",
+      body: JSON.stringify({ simulate_fail: simulateFail }),
+    }),
+
+  // ---- 换票办理 ----
+  exchangeEligibility: (ticketCode: string) =>
+    request<Eligibility>(`/exchanges/eligibility/${encodeURIComponent(ticketCode)}`),
+  createExchange: (body: {
+    ticket_code: string;
+    mode: "hold" | "credit";
+    accept_terms: boolean;
+    idempotency_key?: string | null;
+    target_performance_id?: number | null;
+    target_seat_id?: number | null;
+  }) => request<Exchange>("/exchanges", { method: "POST", body: JSON.stringify(body) }),
+  listExchanges: () => request<Exchange[]>("/exchanges"),
+  getExchange: (id: number) => request<Exchange>(`/exchanges/${id}`),
+  confirmExchange: (id: number) =>
+    request<Exchange>(`/exchanges/${id}/confirm`, { method: "POST" }),
+  cancelExchange: (id: number) =>
+    request<Exchange>(`/exchanges/${id}/cancel`, { method: "POST" }),
+  purchaseWithCredit: (id: number, target_performance_id: number, target_seat_id: number) =>
+    request<Exchange>(`/exchanges/${id}/purchase`, {
+      method: "POST",
+      body: JSON.stringify({ target_performance_id, target_seat_id }),
+    }),
+  revertExchange: (id: number) =>
+    request<Exchange>(`/exchanges/${id}/revert`, { method: "POST" }),
+  refundCredit: (creditId: number) =>
+    request<Exchange>(`/exchanges/credits/${creditId}/refund`, { method: "POST" }),
+  listCredits: () => request<Credit[]>("/exchanges/credits"),
 
   scan: (ticket_code: string, performance_id: number, gate: string) =>
     request<CheckInResult>("/checkin/scan", {

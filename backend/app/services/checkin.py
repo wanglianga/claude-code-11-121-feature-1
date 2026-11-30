@@ -69,6 +69,10 @@ def check_in(db: Session, ticket_code: str, performance_id: int, gate: str = "A"
     )
     # 通过关系集合追加，保证同会话内 ticket.checkins 立即可见
     ticket.checkins.append(record)
+    # 换票联动：原票一旦检入，尚未生效的换票整体停止并释放其临占
+    from . import exchange as exchange_svc
+
+    exchange_svc.on_ticket_checked_in(db, ticket)
     db.commit()
     db.refresh(record)
     return {

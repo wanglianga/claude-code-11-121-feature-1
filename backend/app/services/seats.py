@@ -63,6 +63,10 @@ def sweep_expired_holds(db: Session) -> int:
         o.status = "expired"
         for item in o.items:
             item.active = False
+        # 换票联动：换票新订单临占超时 -> 按路线终止或退回信用
+        from . import exchange as exchange_svc
+
+        exchange_svc.on_new_order_released(db, o, "临占超时")
     if expired:
         db.commit()
     return len(expired)

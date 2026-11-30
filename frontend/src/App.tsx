@@ -4,14 +4,16 @@ import { formatTime } from "./format";
 import BookingPage from "./pages/BookingPage";
 import OrdersPage from "./pages/OrdersPage";
 import BoxOfficePage from "./pages/BoxOfficePage";
+import ExchangePage from "./pages/ExchangePage";
 import CheckInPage from "./pages/CheckInPage";
 
-type Tab = "booking" | "orders" | "boxoffice" | "checkin";
+type Tab = "booking" | "orders" | "boxoffice" | "exchange" | "checkin";
 
 const TABS: { key: Tab; label: string }[] = [
   { key: "booking", label: "观众购票·座图" },
   { key: "orders", label: "观众订单" },
   { key: "boxoffice", label: "售票台" },
+  { key: "exchange", label: "换票办理" },
   { key: "checkin", label: "检票" },
 ];
 
@@ -76,6 +78,7 @@ export default function App() {
       )}
       {tab === "orders" && <OrdersPage perfId={perfId} setPerfId={setPerfId} />}
       {tab === "boxoffice" && <BoxOfficePage perfId={perfId} setPerfId={setPerfId} onClockTick={refreshClock} />}
+      {tab === "exchange" && <ExchangePage perfId={perfId} setPerfId={setPerfId} onClockTick={refreshClock} />}
       {tab === "checkin" && <CheckInPage perfId={perfId} setPerfId={setPerfId} />}
     </div>
   );

@@ -98,6 +98,10 @@ def cancel_order(db: Session, order_id: int) -> Order:
     order.canceled_at = clock_svc.now(db)
     for item in order.items:
         item.active = False
+    # 换票联动：若该订单是换票新订单，按路线终止换票或退回信用
+    from . import exchange as exchange_svc
+
+    exchange_svc.on_new_order_released(db, order, "订单取消")
     db.commit()
     db.refresh(order)
     return order

@@ -99,7 +99,8 @@ def _get_receipt(db: Session, payment_no: str) -> PaymentReceipt:
     return r
 
 
-def _issue_tickets(db: Session, order: Order) -> None:
+def issue_tickets(db: Session, order: Order) -> None:
+    """按订单活跃座位逐座发票（每票独立码）。已发的座位不重复发。"""
     existing = {t.seat_id for t in order.tickets}
     for item in order.items:
         if item.seat_id in existing:
@@ -159,7 +160,11 @@ def succeed(db: Session, payment_no: str, note: str | None = None) -> dict:
     r.note = note
     order.status = "paid"
     order.paid_at = now
-    _issue_tickets(db, order)
+    issue_tickets(db, order)
+    # 换票联动：该订单若是换票新订单，补款成功即原子停旧启新
+    from . import exchange as exchange_svc
+
+    exchange_svc.on_payment_succeeded(db, order)
     db.commit()
     db.refresh(r)
     return _receipt_dict(r)
@@ -180,6 +185,10 @@ def fail(db: Session, payment_no: str, note: str | None = None) -> dict:
         order.status = "failed"
         for item in order.items:
             item.active = False
+        # 换票联动：补款失败 -> 释放新座，按路线终止或退回信用
+        from . import exchange as exchange_svc
+
+        exchange_svc.on_new_order_released(db, order, "补款支付失败")
     db.commit()
     db.refresh(r)
     return _receipt_dict(r)
@@ -192,6 +201,11 @@ def cancel(db: Session, payment_no: str, note: str | None = None) -> dict:
     now = clock_svc.now(db)
 
     if order.status == "paid":
+        from . import exchange as exchange_svc
+
+        # 旧票所在订单：票款价值已随换票转移（进行中/已换出/信用已退）时禁止直接撤销，
+        # 防止同一笔票款被退两次（无票有款漏洞）。
+        exchange_svc.guard_order_refund(db, order)
         # 已支付后的撤销 = 退款：票停用，座位释放，登记退款待办
         r.status = "canceled"
         r.processed_at = now
@@ -211,6 +225,9 @@ def cancel(db: Session, payment_no: str, note: str | None = None) -> dict:
                 reason="确认撤销已支付订单，退款并停用票、释放座位",
             )
         )
+        # 换票联动：已完成换票的新订单被撤销 -> 补款照退，旧票价值等额转为可退信用，
+        # 保证观众「不无票无款」。
+        exchange_svc.compensate_completed_exchange(db, order)
         db.commit()
         db.refresh(r)
         return _receipt_dict(r)
@@ -223,6 +240,10 @@ def cancel(db: Session, payment_no: str, note: str | None = None) -> dict:
         order.canceled_at = now
         for item in order.items:
             item.active = False
+        # 换票联动：补款撤销 -> 释放新座，按路线终止或退回信用
+        from . import exchange as exchange_svc
+
+        exchange_svc.on_new_order_released(db, order, "补款撤销")
     db.commit()
     db.refresh(r)
     return _receipt_dict(r)
@@ -246,15 +267,7 @@ def list_receipts(db: Session, order_id: int | None = None) -> list[dict]:
     return [_receipt_dict(r) for r in db.scalars(stmt).all()]
 
 
-def process_refund(db: Session, refund_id: int) -> dict:
-    task = db.get(RefundTask, refund_id)
-    if task is None:
-        raise PaymentError("退款待办不存在")
-    if task.status != "done":
-        task.status = "done"
-        task.done_at = clock_svc.now(db)
-        db.commit()
-        db.refresh(task)
+def _refund_dict(task: RefundTask) -> dict:
     return {
         "id": task.id,
         "order_id": task.order_id,
@@ -262,23 +275,35 @@ def process_refund(db: Session, refund_id: int) -> dict:
         "amount_cents": task.amount_cents,
         "status": task.status,
         "reason": task.reason,
+        "created_at": task.created_at.isoformat() if task.created_at else None,
         "done_at": task.done_at.isoformat() if task.done_at else None,
     }
 
 
+def process_refund(db: Session, refund_id: int, simulate_fail: bool = False) -> dict:
+    """办理退款待办。failed（渠道失败）可重试；已 done 重复办理幂等返回。
+
+    退款失败只标记状态、不抹掉待办，资金始终可追。
+    """
+    task = db.get(RefundTask, refund_id)
+    if task is None:
+        raise PaymentError("退款待办不存在")
+    if task.status == "done":
+        return _refund_dict(task)  # 重复办理幂等
+    if simulate_fail:
+        task.status = "failed"
+        db.commit()
+        db.refresh(task)
+        return _refund_dict(task)
+    task.status = "done"
+    task.done_at = clock_svc.now(db)
+    db.commit()
+    db.refresh(task)
+    return _refund_dict(task)
+
+
 def list_refunds(db: Session) -> list[dict]:
-    out = []
-    for t in db.scalars(select(RefundTask).order_by(RefundTask.id.desc())).all():
-        out.append(
-            {
-                "id": t.id,
-                "order_id": t.order_id,
-                "payment_id": t.payment_id,
-                "amount_cents": t.amount_cents,
-                "status": t.status,
-                "reason": t.reason,
-                "created_at": t.created_at.isoformat() if t.created_at else None,
-                "done_at": t.done_at.isoformat() if t.done_at else None,
-            }
-        )
-    return out
+    return [
+        _refund_dict(t)
+        for t in db.scalars(select(RefundTask).order_by(RefundTask.id.desc())).all()
+    ]

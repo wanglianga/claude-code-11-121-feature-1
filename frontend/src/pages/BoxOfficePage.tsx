@@ -65,9 +65,9 @@ export default function BoxOfficePage({ perfId, setPerfId, onClockTick }: Props)
     }
   };
 
-  const doRefund = async (id: number) => {
-    await api.processRefund(id);
-    setMsg(`退款待办 #${id} 已处理完成`);
+  const doRefund = async (id: number, simulateFail = false) => {
+    await api.processRefund(id, simulateFail);
+    setMsg(simulateFail ? `退款待办 #${id} 渠道失败（failed，可重试）` : `退款待办 #${id} 已处理完成`);
     load();
   };
 
@@ -168,7 +168,7 @@ export default function BoxOfficePage({ perfId, setPerfId, onClockTick }: Props)
       </div>
 
       <div className="card">
-        <h2>退款待办（成功/取消交错的最终事实处理）</h2>
+        <h2>退款待办（成功/取消交错、换票差额与信用兑现的独立跟踪）</h2>
         <table>
           <thead>
             <tr><th>#</th><th>订单</th><th>金额</th><th>原因</th><th>状态</th><th>操作</th></tr>
@@ -180,11 +180,17 @@ export default function BoxOfficePage({ perfId, setPerfId, onClockTick }: Props)
                 <td>#{rf.order_id}</td>
                 <td>{formatCents(rf.amount_cents)}</td>
                 <td>{rf.reason}</td>
-                <td>{rf.status === "done" ? "已退款" : "待处理"}</td>
+                <td>
+                  {rf.status === "done" ? "已退款" : rf.status === "failed" ? "退款失败（可重试）" : "待处理"}
+                </td>
                 <td>
                   {rf.status !== "done" && (
-                    <button className="btn ok" style={{ padding: "4px 8px" }}
-                      onClick={() => doRefund(rf.id)}>办理退款</button>
+                    <div className="row" style={{ gap: 4 }}>
+                      <button className="btn ok" style={{ padding: "4px 8px" }}
+                        onClick={() => doRefund(rf.id)}>办理退款</button>
+                      <button className="btn danger" style={{ padding: "4px 8px" }}
+                        onClick={() => doRefund(rf.id, true)}>模拟失败</button>
+                    </div>
                   )}
                 </td>
               </tr>

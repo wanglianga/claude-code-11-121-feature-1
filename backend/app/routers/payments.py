@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from ..database import get_db
-from ..schemas import PaymentAction, PaymentSubmit
+from ..schemas import PaymentAction, PaymentSubmit, RefundProcess
 from ..services import payments as pay_svc
 from ..services.payments import PaymentError
 
@@ -76,8 +76,13 @@ def list_refunds(db: Session = Depends(get_db)):
 
 
 @router.post("/refunds/{refund_id}/process")
-def process_refund(refund_id: int, db: Session = Depends(get_db)):
+def process_refund(
+    refund_id: int, body: RefundProcess | None = None, db: Session = Depends(get_db)
+):
+    """办理退款待办。simulate_fail 模拟渠道失败（failed 可重试，不丢款）。"""
     try:
-        return pay_svc.process_refund(db, refund_id)
+        return pay_svc.process_refund(
+            db, refund_id, simulate_fail=bool(body and body.simulate_fail)
+        )
     except PaymentError as e:
         raise HTTPException(404, str(e))

@@ -140,3 +140,90 @@ export interface Attendance {
   total_checked: number;
   orders: AttendanceOrder[];
 }
+
+export interface Eligibility {
+  eligible: boolean;
+  reason: string;
+  ticket_code: string;
+  ticket_id?: number;
+  order_no?: string;
+  order_status?: string;
+  customer_name?: string;
+  performance_id?: number;
+  performance_title?: string;
+  seat?: string;
+  seat_id?: number;
+  unit_price_cents?: number;
+  revoked?: boolean;
+  checked_in?: boolean;
+  terms?: { hold: string; credit: string };
+}
+
+export interface ExchangeOld {
+  ticket_code: string;
+  order_no: string;
+  performance_id: number;
+  performance_title: string;
+  seat: string;
+  price_cents: number;
+  revoked: boolean;
+  checked_in: boolean;
+}
+
+export interface ExchangeTarget {
+  performance_id: number;
+  performance_title: string;
+  seat_id: number;
+  seat: string;
+  price_cents: number;
+}
+
+export interface ExchangeCredit {
+  id: number;
+  credit_no: string;
+  amount_cents: number;
+  remaining_cents: number;
+  status: string;
+}
+
+export interface Exchange {
+  id: number;
+  exchange_no: string;
+  mode: "hold" | "credit";
+  status: string;
+  reason: string;
+  terms: string;
+  old: ExchangeOld;
+  target: ExchangeTarget | null;
+  diff_cents: number | null;
+  credit_applied_cents: number;
+  new_order: {
+    id: number;
+    order_no: string;
+    status: string;
+    amount_cents: number;
+  } | null;
+  new_ticket: { ticket_code: string; revoked: boolean } | null;
+  credit: ExchangeCredit | null;
+  payments: PaymentReceipt[];
+  refund_tasks: {
+    id: number;
+    order_id: number;
+    amount_cents: number;
+    status: string;
+    reason: string;
+  }[];
+  created_at: string | null;
+  closed_at: string | null;
+}
+
+export interface Credit {
+  id: number;
+  credit_no: string;
+  customer_name: string;
+  exchange_id: number | null;
+  amount_cents: number;
+  remaining_cents: number;
+  status: string;
+  created_at: string | null;
+}

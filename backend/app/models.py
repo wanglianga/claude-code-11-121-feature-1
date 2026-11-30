@@ -9,6 +9,7 @@ from sqlalchemy import (
     Integer,
     String,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -173,15 +174,22 @@ class PaymentReceipt(Base):
 
 
 class RefundTask(Base):
-    """成功与取消交错时，以支付端最终事实生成的退款待办（不回写成从未售出）。"""
+    """退款待办：成功与取消交错、换票差额退款、可退信用兑现等产生的待退款项。
+
+    独立跟踪实际资金：pending 待办理 -> done 已退；failed 退款失败可重试，不丢款。
+    """
 
     __tablename__ = "refund_task"
 
     id: Mapped[int] = mapped_column(primary_key=True)
     order_id: Mapped[int] = mapped_column(ForeignKey("ticket_order.id"), index=True)
-    payment_id: Mapped[int] = mapped_column(ForeignKey("payment_receipt.id"))
+    # 换票差额退款/信用兑现没有对应支付凭据，允许为空
+    payment_id: Mapped[int | None] = mapped_column(
+        ForeignKey("payment_receipt.id"), nullable=True
+    )
     amount_cents: Mapped[int] = mapped_column(Integer)
-    status: Mapped[str] = mapped_column(String(16), default="pending")  # pending/done
+    # pending 待办理 / done 已退 / failed 退款失败（可重试）
+    status: Mapped[str] = mapped_column(String(16), default="pending")
     reason: Mapped[str] = mapped_column(String(128), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     done_at: Mapped[datetime | None] = mapped_column(
@@ -240,4 +248,98 @@ class SimClock(Base):
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow
+    )
+
+
+class Credit(Base):
+    """可退信用：换票（信用路线）把旧票停用后登记的等额信用，
+
+    可用于购买新座（按普通票的原子留座与受理支付抵扣），也可申请退现金。
+    """
+
+    __tablename__ = "credit"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    credit_no: Mapped[str] = mapped_column(String(40), unique=True, index=True)
+    customer_name: Mapped[str] = mapped_column(String(64))
+    exchange_id: Mapped[int | None] = mapped_column(
+        ForeignKey("exchange.id"), nullable=True, index=True
+    )
+    # 面额（= 旧票单价）与当前剩余（部分抵扣后余额保留，可继续用或退）
+    amount_cents: Mapped[int] = mapped_column(Integer)
+    remaining_cents: Mapped[int] = mapped_column(Integer)
+    # available 可用 / exhausted 已用完 / refunded 已转退款 / revoked 恢复旧票时收回
+    status: Mapped[str] = mapped_column(String(16), default="available", index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Exchange(Base):
+    """换票办理单：一次办理 = 一张旧票 -> 一个目标新座位。
+
+    两条路线（发起时选定，合同已明示两种保障边界、观众已接受）：
+    - hold   保留原票等待：先临占新座并保留旧票，差额收退确认后原子停旧启新；
+             代价是新旧两处席位在确认前都不能卖。
+    - credit 先转可退信用：旧票停用、释放旧座、记等额可退信用，再购买新座；
+             少占席位，但目标可能被抢，需要重新选位（信用不丢）。
+
+    状态机：
+      hold   路线：awaiting_payment -> completed / canceled
+      credit 路线：credit_issued -> purchasing -> completed
+                   credit_issued -> reverted（恢复旧票）/ closed_refunded（信用已退）
+    """
+
+    __tablename__ = "exchange"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    exchange_no: Mapped[str] = mapped_column(String(40), unique=True, index=True)
+    mode: Mapped[str] = mapped_column(String(8))  # hold / credit
+    status: Mapped[str] = mapped_column(String(20), default="awaiting_payment", index=True)
+    reason: Mapped[str] = mapped_column(String(255), default="")
+
+    # 旧票快照（换出方）
+    old_ticket_id: Mapped[int] = mapped_column(ForeignKey("ticket.id"), index=True)
+    old_order_id: Mapped[int] = mapped_column(ForeignKey("ticket_order.id"), index=True)
+    old_seat_id: Mapped[int] = mapped_column(ForeignKey("venue_seat.id"))
+    old_price_cents: Mapped[int] = mapped_column(Integer)
+
+    # 目标快照（换入方；credit 路线在购买新座时确定）
+    target_performance_id: Mapped[int | None] = mapped_column(
+        ForeignKey("performance.id"), nullable=True
+    )
+    target_seat_id: Mapped[int | None] = mapped_column(
+        ForeignKey("venue_seat.id"), nullable=True
+    )
+    new_price_cents: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # 差额 = 新座价 - 旧票价；正=待补款，负=待退款（独立退款待办跟踪）
+    diff_cents: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+    # 新旧替换关系与资金关联
+    new_order_id: Mapped[int | None] = mapped_column(
+        ForeignKey("ticket_order.id"), nullable=True, index=True
+    )
+    new_ticket_id: Mapped[int | None] = mapped_column(
+        ForeignKey("ticket.id"), nullable=True
+    )
+    credit_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # -> credit.id（避免循环外键）
+    credit_applied_cents: Mapped[int] = mapped_column(Integer, default=0)
+
+    # 发起幂等键：同一办理重试不得多发新票
+    idempotency_key: Mapped[str | None] = mapped_column(
+        String(64), nullable=True, unique=True, index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    closed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    __table_args__ = (
+        # 同一旧票同时只允许一个进行中的换票办理
+        Index(
+            "uq_active_exchange_ticket",
+            "old_ticket_id",
+            unique=True,
+            postgresql_where=text(
+                "status IN ('awaiting_payment','credit_issued','purchasing')"
+            ),
+        ),
     )

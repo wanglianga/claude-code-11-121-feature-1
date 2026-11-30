@@ -32,3 +32,31 @@ export const ARRIVAL_LABEL: Record<string, string> = {
   all_arrived: "全部到齐",
   no_valid_ticket: "无有效票",
 };
+
+export const EXCHANGE_STATUS_LABEL: Record<string, string> = {
+  awaiting_payment: "待差额确认（已临占新座）",
+  credit_issued: "信用已立（待购新座）",
+  purchasing: "购买中（待补差额）",
+  completed: "已完成（新票生效）",
+  canceled: "已取消/终止",
+  reverted: "已恢复旧票",
+  closed_refunded: "信用已退（关闭）",
+};
+
+export const EXCHANGE_MODE_LABEL: Record<string, string> = {
+  hold: "保留原票等待",
+  credit: "先转可退信用",
+};
+
+export const CREDIT_STATUS_LABEL: Record<string, string> = {
+  available: "可用",
+  exhausted: "已用完",
+  refunded: "已退现金",
+  revoked: "已收回",
+};
+
+export const REFUND_STATUS_LABEL: Record<string, string> = {
+  pending: "待办理",
+  done: "已退款",
+  failed: "退款失败（可重试）",
+};
